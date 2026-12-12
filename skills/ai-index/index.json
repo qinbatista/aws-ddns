@@ -64,7 +64,8 @@
       "summary": "Read UDP IP reports and update a DNS record when required",
       "document": "skills/ai-index/server.md",
       "sources": [
-        "Server"
+        "Server",
+        "skills/docker-disaster-recovery"
       ],
       "dependencies": [],
       "code_targets": [

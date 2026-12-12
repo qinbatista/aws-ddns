@@ -5,6 +5,8 @@ description: "Find the AWS DDNS runtime, configuration, and verification owners.
 
 # AWS DDNS AI index
 
+For a stale address, first distinguish the direct Lambda path from the client and receiver pair. For host loss use [DDNS recovery](../docker-disaster-recovery/SKILL.md).
+
 - [Address reporting client](client.md)
 - [Address update receiver](server.md)
 - [Direct AWS Lambda reporter](report.md)
