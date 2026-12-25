@@ -1,4 +1,5 @@
 #include <curl/curl.h>
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <csignal>
@@ -24,6 +25,7 @@ struct Result {
     int code=0;
     long status=0;
     std::string body;
+    bool retry_before_send=false;
     bool success() const { return !code && status>=200 && status<300; }
 };
 size_t collect(char *p,size_t n,size_t m,void *ctx) {
@@ -53,6 +55,15 @@ Result request(const char* url,const char* method) {
     curl_easy_setopt(c,CURLOPT_USERAGENT,agent.c_str());
     r.code=curl_easy_perform(c);
     curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&r.status);
+    // A late timeout can mean Lambda has already processed the report.
+    // Retry only a failed connection for which no transfer started.
+    long sent=-1;
+    curl_off_t prepared=-1;
+    r.retry_before_send = r.status==0 &&
+        (r.code==CURLE_COULDNT_RESOLVE_HOST || r.code==CURLE_COULDNT_CONNECT ||
+         r.code==CURLE_OPERATION_TIMEDOUT) &&
+        curl_easy_getinfo(c,CURLINFO_REQUEST_SIZE,&sent)==CURLE_OK && sent==0 &&
+        curl_easy_getinfo(c,CURLINFO_PRETRANSFER_TIME_T,&prepared)==CURLE_OK && prepared==0;
     curl_easy_cleanup(c);
     return r;
 }
@@ -120,6 +131,7 @@ int main(int argc,char** argv) {
         return 1;
     }
     char* end=nullptr;
+    errno=0;
     auto interval=strtol(env("AWS_DDNS_INTERVAL_SECONDS","3600"),&end,10);
     if(*end || errno==ERANGE || interval<1 || interval>2147483647) {
         fputs("DDNS configuration error: AWS_DDNS_INTERVAL_SECONDS must be positive.\n",stderr);
@@ -136,6 +148,14 @@ int main(int argc,char** argv) {
         auto result=*conf?config_request(conf,verb):request(url,verb);
         log_result(result);
         if(once) return result.success()?0:1;
+        const auto remaining = align ? interval-time(nullptr)%interval : interval;
+        if(!stop && !*conf && result.retry_before_send && remaining>36) {
+            // One bounded retry inside this slot. Preserve the next aligned tick.
+            timespec delay{10,0};
+            while(!stop && nanosleep(&delay,&delay)<0 && errno==EINTR) {}
+            if(!stop && (!align || interval-time(nullptr)%interval>26))
+                log_result(request(url,verb));
+        }
         if(stop) break;
         timespec wait{interval,0};
         if(align) {
